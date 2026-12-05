@@ -19,7 +19,7 @@ CANDELA_SEGNALE = env("CANDELA_SEGNALE", "06:00")  # prima candela che chiude do
 TARGET_PCT = 0.65
 STOP_PCT = 0.90
 CHIUSURA_FORZATA = "22:00"   # chiude a fine giornata; "" = resta dentro fino a target o stop
-SPREAD = 0.30                # costo per operazione in USD di prezzo
+SPREAD_PCT = 0.03            # spread in % del prezzo (0.03 = 0,03%)
 EMA_PERIODO = 9
 
 
@@ -63,7 +63,7 @@ def carica_dati():
             return prepara(df), f"Dukascopy XAUUSD spot, {ANNI:g} anni"
         except Exception as e:
             print("Dukascopy non disponibile:", repr(e))
-            nota = "Dukascopy non disponibile, uso Yahoo. "
+            nota = f"Dukascopy non disponibile ({repr(e)[:200]}), uso Yahoo. "
     df = carica_yahoo()
     return prepara(df), nota + "Yahoo GC=F futures, 60 giorni"
 
@@ -159,7 +159,7 @@ def simula(df, segnali):
             j += 1
         if esito is None:
             exit_price, esito = c[n - 1], "fine dati"
-        pnl = lato * (exit_price - entry) - SPREAD
+        pnl = lato * (exit_price - entry) - entry * SPREAD_PCT / 100
         trades.append({
             "lato": lato,
             "pnl": float(pnl),
@@ -204,7 +204,7 @@ def main():
         f"Backtest apertura Londra, M15. Dati: {descr}, {len(df)} candele, circa {giorni} giorni.",
         f"Orari nel fuso {FUSO}: riferimento {CANDELA_RIF}, segnale candela {CANDELA_SEGNALE} "
         f"(chiude 15 min dopo), EMA {EMA_PERIODO}. Target {TARGET_PCT}%, stop {STOP_PCT}%, "
-        f"chiusura {CHIUSURA_FORZATA or 'nessuna'}, spread {SPREAD:.2f}$.",
+        f"chiusura {CHIUSURA_FORZATA or 'nessuna'}, spread {SPREAD_PCT}%.",
         f"Per andare in pari servono almeno il {pareggio:.0f}% di vincite (prima dei costi). "
         f"USD per 0,01 lotti.",
         riepilogo("Base (solo EMA 9)", simula(df, genera_segnali(df, False))),
