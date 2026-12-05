@@ -2,6 +2,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 import requests
 import yfinance as yf
@@ -39,6 +40,38 @@ def supertrend_dir(df, period=9, mult=3.5):
     return d
 
 
+def h4_trend():
+    """Trend a 4 ore: 1 se la chiusura 4h e' sopra la media a 200 periodi, -1 se sotto.
+    L'indice e' il momento in cui la candela 4h e' chiusa, quindi nessun dato dal futuro."""
+    h1 = yf.Ticker(SYMBOL).history(period="200d", interval="1h")
+    h1 = h1.dropna(subset=["Close"])
+    h1.index = h1.index.tz_convert("UTC")   # candele 4h allineate alle 00, 04, 08... UTC
+    h4 = h1["Close"].resample("4h").last().dropna()
+    sma = h4.rolling(200).mean()
+    trend = np.sign(h4 - sma).dropna()
+    trend.index = trend.index + pd.Timedelta(hours=4)
+    return trend
+
+
+def compute_side(df):
+    close = df["Close"]
+    e9 = close.ewm(span=9, adjust=False).mean()
+    e36 = close.ewm(span=36, adjust=False).mean()
+    vol = df["Volume"]
+    vol_ok = bool(vol.iloc[-1] > vol.rolling(14).mean().iloc[-1])
+    st = supertrend_dir(df)[-1]
+
+    up = bool(e9.iloc[-2] <= e36.iloc[-2] and e9.iloc[-1] > e36.iloc[-1])
+    dn = bool(e9.iloc[-2] >= e36.iloc[-2] and e9.iloc[-1] < e36.iloc[-1])
+
+    side = None
+    if up and st == 1 and vol_ok:
+        side = "BUY"
+    elif dn and st == -1 and vol_ok:
+        side = "SELL"
+    return side, up, dn, st, vol_ok
+
+
 def main():
     if os.environ.get("TEST_MODE") == "true":
         notify("Test segnali oro", "Notifica di prova: tutto funziona.")
@@ -60,31 +93,27 @@ def main():
         print("Mercato chiuso o dati non recenti")
         return
 
-    close = df["Close"]
-    e9 = close.ewm(span=9, adjust=False).mean()
-    e36 = close.ewm(span=36, adjust=False).mean()
-    vol = df["Volume"]
-    vol_ok = vol.iloc[-1] > vol.rolling(14).mean().iloc[-1]
-    st = supertrend_dir(df)[-1]
-
-    up = e9.iloc[-2] <= e36.iloc[-2] and e9.iloc[-1] > e36.iloc[-1]
-    dn = e9.iloc[-2] >= e36.iloc[-2] and e9.iloc[-1] < e36.iloc[-1]
-
-    side = None
-    if up and st == 1 and vol_ok:
-        side = "BUY"
-    elif dn and st == -1 and vol_ok:
-        side = "SELL"
-
+    side, up, dn, st, vol_ok = compute_side(df)
     print(f"cross_up={up} cross_down={dn} supertrend={st} volume_ok={vol_ok} -> {side}")
+    if not side:
+        return
 
-    if side:
-        ora = last_end.astimezone(ZoneInfo("Europe/Rome")).strftime("%H:%M")
-        notify(
-            f"Oro M15: {side}",
-            f"Segnale {side} alla chiusura delle {ora} (ora italiana). "
-            f"Prezzo futures {close.iloc[-1]:.2f}. Apri a mano su MT5 se vuoi entrare.",
-        )
+    # filtro di trend a 4 ore: solo operazioni nello stesso verso
+    t4 = h4_trend()
+    trend = t4.asof(pd.Timestamp(last_end)) if len(t4) else float("nan")
+    print(f"trend 4h = {trend}")
+    if (side == "BUY" and trend != 1) or (side == "SELL" and trend != -1):
+        print(f"Filtro 4h: segnale {side} scartato (non in linea con il trend a 4 ore)")
+        return
+
+    ora = last_end.astimezone(ZoneInfo("Europe/Rome")).strftime("%H:%M")
+    verso = "rialzista" if trend == 1 else "ribassista"
+    notify(
+        f"Oro M15: {side}",
+        f"Segnale {side} alla chiusura delle {ora} (ora italiana), "
+        f"in linea con il trend 4 ore {verso}. "
+        f"Prezzo futures {df['Close'].iloc[-1]:.2f}. Apri a mano su MT5 se vuoi entrare.",
+    )
 
 
 if __name__ == "__main__":
