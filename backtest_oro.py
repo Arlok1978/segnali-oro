@@ -1,7 +1,8 @@
 import numpy as np
+import pandas as pd
 import yfinance as yf
 
-from segnali_oro import notify, supertrend_dir
+from segnali_oro import notify, supertrend_dir, h4_trend
 
 SYMBOL = "GC=F"
 STOP_INIT = 15.0   # 1500 pips = 15 USD di prezzo
@@ -32,6 +33,18 @@ def build_signals(df):
     sig[dn & (st == -1) & vol_ok] = -1
     sig[:WARMUP] = 0
     return sig
+
+
+def trend_by_bar(df):
+    """Trend a 4 ore noto alla chiusura di ogni candela da 15 minuti (1, -1 oppure 0)."""
+    t4 = h4_trend()
+    closes = (df.index + pd.Timedelta(minutes=15)).tz_convert("UTC")
+    return t4.reindex(closes, method="ffill").fillna(0).values
+
+
+def apply_trend(sig, trend):
+    ok = ((sig == 1) & (trend == 1)) | ((sig == -1) & (trend == -1))
+    return np.where(ok, sig, 0)
 
 
 def simulate(df, sig, mode):
@@ -95,10 +108,10 @@ def summary(name, trades):
     buys = sum(1 for t in trades if t["side"] == "BUY")
     sells = len(trades) - buys
     return (
-        f"{name}: {len(p)} operazioni ({buys} buy, {sells} sell) | "
+        f"{name}: {len(p)} op ({buys} buy, {sells} sell) | "
         f"vinte {len(wins)} ({100 * len(wins) / len(p):.0f}%) | "
         f"netto {p.sum():+.1f}$ | medio {p.mean():+.2f}$ | "
-        f"fattore di profitto {pf:.2f} | calo massimo {dd:.1f}$"
+        f"PF {pf:.2f} | calo max {dd:.1f}$"
     )
 
 
@@ -112,15 +125,19 @@ def main():
         return
 
     sig = build_signals(df)
+    trend = trend_by_bar(df)
+    sig_f = apply_trend(sig, trend)
     giorni = (df.index[-1] - df.index[0]).days
     lines = [
         f"Backtest oro M15 ({SYMBOL}): {len(df)} candele, circa {giorni} giorni.",
-        f"Valori in USD per 0,01 lotti (1 oncia), spread {SPREAD:.2f}$ incluso. "
-        f"Segnali trovati: {int((sig != 0).sum())}.",
+        f"USD per 0,01 lotti (1 oncia), spread {SPREAD:.2f}$ incluso.",
+        f"Segnali: {int((sig != 0).sum())} senza filtro, {int((sig_f != 0).sum())} con filtro 4h "
+        f"(media 200 a 4 ore).",
     ]
-    for mode in ("prudente", "ottimistico"):
-        lines.append(summary(mode.capitalize(), simulate(df, sig, mode)))
-    lines.append("Prudente: trailing aggiornato alla chiusura. Ottimistico: dal massimo/minimo della candela.")
+    for label, s in (("Senza filtro", sig), ("Con filtro 4h", sig_f)):
+        for mode in ("prudente", "ottimistico"):
+            lines.append(summary(f"{label} {mode}", simulate(df, s, mode)))
+    lines.append("Prudente: trailing alla chiusura. Ottimistico: dal massimo/minimo.")
     msg = "\n".join(lines)
     print(msg)
     notify("Backtest strategia oro", msg)
