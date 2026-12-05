@@ -1,0 +1,37 @@
+name: backtest-londra
+on:
+  workflow_dispatch:
+    inputs:
+      fonte:
+        description: "Dati: dukascopy (anni) oppure yahoo (60 giorni)"
+        default: "dukascopy"
+      anni:
+        description: "Anni di storico (solo dukascopy)"
+        default: "2"
+      fuso:
+        description: "Fuso degli orari, es. Europe/Rome, Europe/London, UTC"
+        default: "Europe/Rome"
+      candela_rif:
+        description: "Candela di riferimento (ora di apertura)"
+        default: "05:30"
+      candela_segnale:
+        description: "Candela del segnale (ora di apertura)"
+        default: "06:00"
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install yfinance pandas requests dukascopy-python
+      - run: python backtest_londra.py
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          FONTE: ${{ github.event.inputs.fonte }}
+          ANNI: ${{ github.event.inputs.anni }}
+          FUSO: ${{ github.event.inputs.fuso }}
+          CANDELA_RIF: ${{ github.event.inputs.candela_rif }}
+          CANDELA_SEGNALE: ${{ github.event.inputs.candela_segnale }}
