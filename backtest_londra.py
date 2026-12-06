@@ -25,14 +25,8 @@ EMA_PERIODO = 9
 
 def carica_dukascopy(anni):
     import dukascopy_python
-    import dukascopy_python.instruments as ins
 
-    nomi = [n for n in dir(ins) if n.startswith("INSTRUMENT") and "XAU" in n and "USD" in n]
-    print("strumenti trovati:", nomi)
-    candidati = [n for n in nomi if n.endswith("XAU_USD")] or nomi
-    if not candidati:
-        raise RuntimeError("strumento XAU/USD non trovato")
-    strumento = getattr(ins, sorted(candidati, key=len)[0])
+    strumento = "XAU/USD"   # la libreria accetta direttamente il nome della coppia
     fine = datetime.now()
     inizio = fine - timedelta(days=int(365 * anni))
     df = dukascopy_python.fetch(
