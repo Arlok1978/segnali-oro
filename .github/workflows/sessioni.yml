@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       modo:
-        description: "backtest, segnale oppure segnale_test"
+        description: "backtest, scansione, segnale oppure segnale_test"
         default: "backtest"
       fonte:
         description: "yahoo (circa 2 anni) oppure dukascopy (anni)"
@@ -14,27 +14,9 @@ on:
       anni:
         description: "Anni di storico (solo dukascopy)"
         default: "2"
-      fuso:
-        description: "Fuso orario"
-        default: "Europe/Rome"
-      fine_sessione:
-        description: "Chiusura sessione (ora)"
-        default: "22:00"
-      diff_piccolo:
-        description: "Soglia movimento piccolo (punti)"
-        default: "30"
-      diff_grande:
-        description: "Soglia movimento grande (punti)"
-        default: "80"
-      dist_lontano:
-        description: "Soglia distanza dalla MA5 (punti)"
-        default: "40"
-      spread_pct:
-        description: "Spread in % del prezzo"
-        default: "0.03"
-      ambigua:
-        description: "Candela che tocca TP e SL: stop o target"
-        default: "stop"
+      opzioni:
+        description: "Altri parametri, es. soglie=percento forzata=1 tp_r1=25"
+        default: ""
 jobs:
   esegui:
     runs-on: ubuntu-latest
@@ -53,10 +35,4 @@ jobs:
           MODO: ${{ github.event_name == 'schedule' && 'segnale' || github.event.inputs.modo }}
           FONTE: ${{ github.event.inputs.fonte }}
           ANNI: ${{ github.event.inputs.anni }}
-          FUSO: ${{ github.event.inputs.fuso }}
-          FINE_SESSIONE: ${{ github.event.inputs.fine_sessione }}
-          DIFF_PICCOLO: ${{ github.event.inputs.diff_piccolo }}
-          DIFF_GRANDE: ${{ github.event.inputs.diff_grande }}
-          DIST_LONTANO: ${{ github.event.inputs.dist_lontano }}
-          SPREAD_PCT: ${{ github.event.inputs.spread_pct }}
-          AMBIGUA: ${{ github.event.inputs.ambigua }}
+          OPZIONI: ${{ github.event.inputs.opzioni }}
