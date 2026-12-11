@@ -1,0 +1,38 @@
+name: scarica-dati
+on:
+  workflow_dispatch:
+    inputs:
+      simbolo:
+        description: "Strumento: DEU.IDX/EUR (DAX 40), XAU/USD (oro), EUR/USD"
+        default: "DEU.IDX/EUR"
+      tf:
+        description: "Minuti per candela: 5, 15 oppure 30"
+        default: "15"
+      anni:
+        description: "Anni di storico"
+        default: "3"
+permissions:
+  contents: write
+jobs:
+  scarica:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install yfinance pandas numpy requests dukascopy-python
+      - run: python scarica_dati.py
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          SIMBOLO: ${{ github.event.inputs.simbolo }}
+          TF: ${{ github.event.inputs.tf }}
+          ANNI: ${{ github.event.inputs.anni }}
+      - name: Salva i dati nel repository
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add dati
+          git commit -m "Dati aggiornati" || echo "Nessuna modifica"
+          git push
