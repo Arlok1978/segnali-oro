@@ -1,0 +1,71 @@
+import os
+import pandas as pd
+import yfinance as yf
+
+TICKER = "^GSPC"
+DATA_DIR = "dati"
+
+DATASETS = [
+    {"filename": os.path.join(DATA_DIR, "US500_M5.csv"), "period": "60d", "interval": "5m"},
+    {"filename": os.path.join(DATA_DIR, "US500_H1.csv"), "period": "730d", "interval": "60m"},
+]
+
+
+def fetch_and_merge(ticker: str, filename: str, period: str, interval: str) -> None:
+    os.makedirs(os.path.dirname(filename), exist_ok=True)
+    df_new = yf.download(
+        tickers=ticker,
+        period=period,
+        interval=interval,
+        auto_adjust=False,
+        progress=False,
+    )
+
+    if df_new.empty:
+        print(f"[WARN] Nessun dato scaricato per {filename}")
+        return
+
+    if isinstance(df_new.columns, pd.MultiIndex):
+        df_new.columns = df_new.columns.get_level_values(0)
+
+    df_new = df_new.reset_index()
+    dt_col = "Datetime" if "Datetime" in df_new.columns else "Date"
+
+    dt_series = pd.to_datetime(df_new[dt_col])
+    if dt_series.dt.tz is None:
+        dt_series = dt_series.dt.tz_localize("UTC")
+    else:
+        dt_series = dt_series.dt.tz_convert("UTC")
+
+    out = pd.DataFrame({
+        "datetime_utc": dt_series.dt.strftime("%Y-%m-%d %H:%M:%S"),
+        "open": df_new["Open"].astype(float).round(3),
+        "high": df_new["High"].astype(float).round(3),
+        "low": df_new["Low"].astype(float).round(3),
+        "close": df_new["Close"].astype(float).round(3),
+        "volume": df_new["Volume"].fillna(0).astype(float),
+    })
+
+    if os.path.exists(filename):
+        df_old = pd.read_csv(filename)
+        combined = pd.concat([df_old, out], ignore_index=True)
+    else:
+        combined = out
+
+    combined = (
+        combined
+        .drop_duplicates(subset=["datetime_utc"], keep="last")
+        .sort_values("datetime_utc")
+        .reset_index(drop=True)
+    )
+
+    combined.to_csv(filename, index=False)
+    print(
+        f"[OK] {filename}: {len(combined)} righe "
+        f"({combined['datetime_utc'].iloc[0]} -> {combined['datetime_utc'].iloc[-1]})"
+    )
+
+
+if __name__ == "__main__":
+    for cfg in DATASETS:
+        fetch_and_merge(TICKER, cfg["filename"], cfg["period"], cfg["interval"])
