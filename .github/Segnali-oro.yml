@@ -1,0 +1,48 @@
+name: Active Signal Alert Every 5 Minutes
+
+on:
+  schedule:
+    # Controlla ogni 5 minuti dalle 07:00 alle 20:55 UTC (08:00-21:55 CET / 09:00-22:55 CEST)
+    - cron: "*/5 7-20 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      simulate_signal:
+        description: "Simula un segnale attivo (LONG/SHORT) per testare la notifica ntfy"
+        required: false
+        default: "false"
+
+permissions:
+  contents: write
+
+jobs:
+  check-active-signal:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Check signal & send ntfy only on active signal
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_SERVER: ${{ secrets.NTFY_SERVER }}
+          ACCOUNT_EQUITY: ${{ secrets.ACCOUNT_EQUITY }}
+          SIMULATE_SIGNAL: ${{ github.event.inputs.simulate_signal }}
+        run: python scripts/signal_only_ntfy.py
+
+      - name: Save last notified signal state
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .github/signal_state.json
+            git commit -m "chore: update last notified signal state"
+            git push
+          fi
