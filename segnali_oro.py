@@ -1,119 +1,143 @@
+import hashlib
+import json
 import os
-from datetime import datetime, timedelta, timezone
+import sys
+from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
-
-import numpy as np
-import pandas as pd
 import requests
-import yfinance as yf
-
-SYMBOL = "GC=F"          # futures oro (ha il volume reale)
-TOPIC = os.environ["NTFY_TOPIC"]
 
 
-def notify(title, msg):
-    requests.post(
-        f"https://ntfy.sh/{TOPIC}",
-        data=msg.encode("utf-8"),
-        headers={"Title": title, "Priority": "high"},
-        timeout=20,
+STATE_FILE = Path(".github/signal_state.json")
+
+
+def get_size_for_equity(equity: float) -> tuple[float, float]:
+    """Restituisce (size_pct, notional_mult_a_leva_20x) per le fasce di capitale."""
+    if equity < 100.0:
+        return 34.0, 6.8
+    if equity < 10000.0:
+        return 75.0, 15.0
+    if equity < 50000.0:
+        return 50.0, 10.0
+    return 34.0, 6.8
+
+
+def send_ntfy(
+    title: str,
+    message: str,
+    priority: str = "high",
+    tags: str = "rotating_light,chart_with_upwards_trend",
+) -> None:
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    server = os.environ.get("NTFY_SERVER", "https://ntfy.sh").strip().rstrip("/")
+
+    if not topic:
+        print("Errore: NTFY_TOPIC non configurato nei GitHub Secrets.", file=sys.stderr)
+        sys.exit(1)
+
+    url = f"{server}/{topic}"
+    headers = {
+        "Title": title,
+        "Priority": priority,
+        "Tags": tags,
+    }
+    resp = requests.post(url, data=message.encode("utf-8"), headers=headers, timeout=15)
+    resp.raise_for_status()
+    print(f"Alert segnale attivo inviato su {url} (HTTP {resp.status_code})")
+
+
+def load_state() -> dict:
+    if STATE_FILE.exists():
+        try:
+            return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+
+def save_state(state: dict) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+
+def evaluate_signal(now_it: datetime, simulate_signal: bool) -> dict | None:
+    """
+    Valuta se esiste un SEGNALE ATTIVO in questo istante.
+    Ritorna un dizionario con i dettagli del segnale se attivo, oppure None se nessun segnale è attivo.
+    Collega qui il tuo feed dati / calcolo EMA7, EMA30, EMA500, ATR% e filtri di asset/fascia.
+    """
+    if simulate_signal:
+        return {
+            "asset": "SP500 C2",
+            "direction": "LONG",
+            "regime": "CORE",
+            "tp1_pct": 0.50,
+            "sl1_pct": 0.35,
+            "note": "Segnale simulato manualmente da workflow_dispatch",
+        }
+
+    hhmm = now_it.hour * 60 + now_it.minute
+    month = now_it.month
+
+    # Evita picchi di apertura NY 09:30-09:45 IT
+    ny_spike_guard = (9 * 60 + 30) <= hhmm <= (9 * 60 + 45)
+    if ny_spike_guard:
+        return None
+
+    # Finestre operative di riferimento (IT):
+    # - DAX Mattina: 09:30-11:30
+    # - DAX Pomeriggio: 16:00-18:00 (escluso ottobre m=10; novembre m=11 solo CORE)
+    # - SP500 C2 Pomeriggio: 16:00-18:30 (chiusura EOD 21:50)
+    in_dax_morn = (9 * 60 + 30) <= hhmm <= (11 * 60 + 30)
+    in_dax_aft = (16 * 60) <= hhmm <= (18 * 60) and month != 10
+    in_sp500_aft = (16 * 60) <= hhmm <= (18 * 60 + 30)
+
+    if not (in_dax_morn or in_dax_aft or in_sp500_aft):
+        return None
+
+    # Placeholder per logica di segnale reale:
+    # Quando colleghi i dati di mercato (es. close, ema7, ema30, ema500, atr_pct, vol, vol_ma80):
+    # se scatta un incrocio valido + filtri, restituisci il dict del segnale attivo.
+    # Finché non c'è un segnale vero o simulato, ritorna None (nessun avviso inviato).
+    return None
+
+
+def main() -> None:
+    now_it = datetime.now(ZoneInfo("Europe/Rome"))
+    equity = float(os.environ.get("ACCOUNT_EQUITY", "73.69"))
+    simulate_signal = os.environ.get("SIMULATE_SIGNAL", "false").lower() == "true"
+
+    signal = evaluate_signal(now_it, simulate_signal)
+    state = load_state()
+
+    if signal is None:
+        # Azzera l'ultimo segnale se non c'è più un segnale attivo nella finestra corrente
+        if state.get("last_signal_hash"):
+            save_state({})
+        print(f"[{now_it.strftime('%Y-%m-%d %H:%M')} IT] Nessun segnale attivo. Nessun alert inviato.")
+        return
+
+    # Identifica univocamente il segnale (asset + direzione + regime + data/ora blocco 5m)
+    bucket_5m = now_it.strftime("%Y-%m-%d %H:") + f"{(now_it.minute // 5) * 5:02d}"
+    raw_id = f"{signal['asset']}|{signal['direction']}|{signal['regime']}|{bucket_5m}"
+    signal_hash = hashlib.sha256(raw_id.encode("utf-8")).hexdigest()[:16]
+
+    if state.get("last_signal_hash") == signal_hash and not simulate_signal:
+        print(f"[{now_it.strftime('%H:%M')} IT] Segnale già notificato ({raw_id}). Nessun duplicato inviato.")
+        return
+
+    size_pct, mult_20x = get_size_for_equity(equity)
+    title = f"SEGNALE ATTIVO: {signal['asset']} {signal['direction']} ({signal['regime']})"
+    message = (
+        f"Ora IT: {now_it.strftime('%d/%m/%Y %H:%M')}\n"
+        f"Asset & Direzione: {signal['asset']} — {signal['direction']} [{signal['regime']}]\n"
+        f"TP1 / SL1: {signal['tp1_pct']:.2f}% / {signal['sl1_pct']:.2f}%\n"
+        f"Capitale: {equity:.2f} € | Size fascia: {size_pct:.0f}% ({mult_20x:.1f}x a leva 20x)\n"
+        f"Gestione: lotto unico, al TP1 sposta stop a TP1 -/+ 0,2% verso TP2."
     )
 
-
-def supertrend_dir(df, period=9, mult=3.5):
-    h, l, c = df["High"], df["Low"], df["Close"]
-    tr = pd.concat([h - l, (h - c.shift()).abs(), (l - c.shift()).abs()], axis=1).max(axis=1)
-    atr = tr.ewm(alpha=1 / period, adjust=False).mean()
-    hl2 = (h + l) / 2
-    bu = (hl2 + mult * atr).values
-    bl = (hl2 - mult * atr).values
-    cl = c.values
-    fu, fl = bu.copy(), bl.copy()
-    d = [1] * len(cl)
-    for i in range(1, len(cl)):
-        fu[i] = bu[i] if (bu[i] < fu[i - 1] or cl[i - 1] > fu[i - 1]) else fu[i - 1]
-        fl[i] = bl[i] if (bl[i] > fl[i - 1] or cl[i - 1] < fl[i - 1]) else fl[i - 1]
-        if d[i - 1] == -1:
-            d[i] = 1 if cl[i] > fu[i] else -1
-        else:
-            d[i] = -1 if cl[i] < fl[i] else 1
-    return d
-
-
-def h4_trend():
-    """Trend a 4 ore: 1 se la chiusura 4h e' sopra la media a 200 periodi, -1 se sotto.
-    L'indice e' il momento in cui la candela 4h e' chiusa, quindi nessun dato dal futuro."""
-    h1 = yf.Ticker(SYMBOL).history(period="200d", interval="1h")
-    h1 = h1.dropna(subset=["Close"])
-    h1.index = h1.index.tz_convert("UTC")   # candele 4h allineate alle 00, 04, 08... UTC
-    h4 = h1["Close"].resample("4h").last().dropna()
-    sma = h4.rolling(200).mean()
-    trend = np.sign(h4 - sma).dropna()
-    trend.index = trend.index + pd.Timedelta(hours=4)
-    return trend
-
-
-def compute_side(df):
-    close = df["Close"]
-    e9 = close.ewm(span=9, adjust=False).mean()
-    e36 = close.ewm(span=36, adjust=False).mean()
-    vol = df["Volume"]
-    vol_ok = bool(vol.iloc[-1] > vol.rolling(14).mean().iloc[-1])
-    st = supertrend_dir(df)[-1]
-
-    up = bool(e9.iloc[-2] <= e36.iloc[-2] and e9.iloc[-1] > e36.iloc[-1])
-    dn = bool(e9.iloc[-2] >= e36.iloc[-2] and e9.iloc[-1] < e36.iloc[-1])
-
-    side = None
-    if up and st == 1 and vol_ok:
-        side = "BUY"
-    elif dn and st == -1 and vol_ok:
-        side = "SELL"
-    return side, up, dn, st, vol_ok
-
-
-def main():
-    if os.environ.get("TEST_MODE") == "true":
-        notify("Test segnali oro", "Notifica di prova: tutto funziona.")
-        print("Test inviato")
-        return
-
-    df = yf.Ticker(SYMBOL).history(period="10d", interval="15m")
-    df = df.dropna(subset=["Close"])
-    if len(df) < 60:
-        print("Dati insufficienti")
-        return
-
-    now = datetime.now(timezone.utc)
-    if df.index[-1].to_pydatetime() + timedelta(minutes=15) > now:
-        df = df.iloc[:-1]  # scarta la candela ancora in formazione
-
-    last_end = df.index[-1].to_pydatetime() + timedelta(minutes=15)
-    if now - last_end > timedelta(minutes=16):
-        print("Mercato chiuso o dati non recenti")
-        return
-
-    side, up, dn, st, vol_ok = compute_side(df)
-    print(f"cross_up={up} cross_down={dn} supertrend={st} volume_ok={vol_ok} -> {side}")
-    if not side:
-        return
-
-    # filtro di trend a 4 ore: solo operazioni nello stesso verso
-    t4 = h4_trend()
-    trend = t4.asof(pd.Timestamp(last_end)) if len(t4) else float("nan")
-    print(f"trend 4h = {trend}")
-    if (side == "BUY" and trend != 1) or (side == "SELL" and trend != -1):
-        print(f"Filtro 4h: segnale {side} scartato (non in linea con il trend a 4 ore)")
-        return
-
-    ora = last_end.astimezone(ZoneInfo("Europe/Rome")).strftime("%H:%M")
-    verso = "rialzista" if trend == 1 else "ribassista"
-    notify(
-        f"Oro M15: {side}",
-        f"Segnale {side} alla chiusura delle {ora} (ora italiana), "
-        f"in linea con il trend 4 ore {verso}. "
-        f"Prezzo futures {df['Close'].iloc[-1]:.2f}. Apri a mano su MT5 se vuoi entrare.",
-    )
+    send_ntfy(title=title, message=message, priority="high", tags="rotating_light,rocket")
+    save_state({"last_signal_hash": signal_hash, "last_signal_id": raw_id, "updated_at": now_it.isoformat()})
 
 
 if __name__ == "__main__":
