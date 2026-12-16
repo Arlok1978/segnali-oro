@@ -1,29 +1,29 @@
 name: update-sp500
 
 on:
+  workflow_dispatch:
   schedule:
     - cron: "30 22 * * 1-5"
-  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  update-sp500:
+  scarica:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
-          python-version: "3.11"
-      - run: |
-          pip install --upgrade pip
-          pip install yfinance pandas
+          python-version: "3.12"
+      - run: pip install --upgrade yfinance pandas
       - run: python scarica_sp500.py
-      - run: |
-          git config --local user.email "github-actions[bot]@users.noreply.github.com"
-          git config --local user.name "github-actions[bot]"
-          git pull --rebase origin main
-          git add dati/US500_M5.csv dati/US500_H1.csv
-          git diff --staged --quiet || git commit -m "Aggiorna dati SP500 ($(date -u +'%Y-%m-%d'))"
+      - name: Salva i dati nel repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dati/sp500_5m.csv
+          git diff --cached --quiet && exit 0
+          git commit -m "Aggiorna dati SP500 5m"
+          git pull --rebase
           git push
