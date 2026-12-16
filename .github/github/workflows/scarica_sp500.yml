@@ -1,0 +1,29 @@
+name: Scarica SP500 5m
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 22 * * 1-5"
+
+permissions:
+  contents: write
+
+jobs:
+  scarica:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install --upgrade yfinance pandas
+      - run: python scarica_sp500.py
+      - name: Salva i dati nel repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dati/sp500_5m.csv
+          git diff --cached --quiet && exit 0
+          git commit -m "Aggiorna dati SP500 5m"
+          git pull --rebase
+          git push
